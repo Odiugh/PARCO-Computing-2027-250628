@@ -2,6 +2,7 @@
 
 import argparse
 import glob
+import itertools
 import json
 import os
 import re
@@ -15,6 +16,7 @@ SOURCE_DIR = "source"
 EXECUTABLE = "a.out"
 TARGETS = ("best", "best95", "best90", "average", "median", "q1q3", "iqr", "variance")
 SPREAD_TARGETS = ("iqr", "variance")
+SWEEP_KEYS = ("size", "steps", "threads")   # accept one value or a list
 JSON_KEYS = {
     "size", "steps", "versions", "preset", "debug", "threads", "seed",
     "target", "runs",
@@ -38,11 +40,13 @@ versions = ["serial"]
 
 # Constants
 debug_level = 0;
-N = 100
-T = 100
 worldfile = "RANDOM"
-num_threads = 1
 seed = 42
+
+# Swept values: every combination of (size, steps, threads) is run
+sizes = [100]
+steps = [100]
+thread_counts = [1]
 
 # Benchmarking variables
 target = ["best", "average", "median"]
@@ -54,13 +58,17 @@ runs = 1
 def main():
     args = parse_args()
 
-    results = {}   # version -> {metric: seconds}
-    for v in versions:
-        print(f"\n=== {v} ===")
-        compile_version(v)
-        results[v] = measure(v)
+    combos = list(itertools.product(sizes, steps, thread_counts))
+    for idx, (n, t, c) in enumerate(combos, 1):
+        print(f"\n########## CONFIG {idx}/{len(combos)}: N={n}, T={t}, threads={c} ##########")
 
-    print_summary(results)
+        results = {}   # version -> {metric: seconds}
+        for v in versions:
+            print(f"\n=== {v} ===")
+            compile_version(v, n, t, c)
+            results[v] = measure(v)
+
+        print_summary(results, n, t, c)
     
 
 
@@ -70,21 +78,21 @@ def main():
 def source_path(name):
     return os.path.join(SOURCE_DIR, f"{name}.c")
 
-def compile_version(name):
+def compile_version(name, n, t, threads):
     cmd = [
         compiler,
         *compile_options,
-        f"-DN={N}",
-        f"-DT={T}",
+        f"-DN={n}",
+        f"-DT={t}",
         f"-DPRESET=\"{worldfile}\"",
         f"-DDEBUG={debug_level}",
         f"-DRANDSEED={seed}",
-        f"-DNUM_THREADS={num_threads}",
+        f"-DNUM_THREADS={threads}",
         source_path(name),
         "-o", EXECUTABLE,
     ]
 
-    print(cmd)
+    print(f"Testing {name} with N={n}, T={t}, Threads={threads}")
     subprocess.run(cmd, check=True)
 
 def measure(name):
@@ -139,11 +147,11 @@ def q1q3_average(values):
     # With very few runs (e.g. 2) no run falls inside; use the median then
     return statistics.mean(inside) if inside else statistics.median(values)
 
-def print_summary(results):
+def print_summary(results, n, t, threads):
     baseline = versions[0]
     width = max(len(v) for v in versions + ["version"])
 
-    print(f"\n##### SUMMARY (N={N}, T={T}, threads={num_threads}, runs={runs}) #####")
+    print(f"\n##### SUMMARY (N={n}, T={t}, threads={threads}, runs={runs}) #####")
     for name in target:
         if name in SPREAD_TARGETS:
             unit = "s^2" if name == "variance" else "s"
@@ -157,9 +165,9 @@ def print_summary(results):
         print(f"{'version':<{width}}  {'time (s)':>12}  {'speedup':>8}")
         base_time = results[baseline][name]
         for v in versions:
-            t = results[v][name]
-            speedup = f"{base_time / t:.2f}x" if t > 0 else "n/a"
-            print(f"{v:<{width}}  {t:>12.6f}  {speedup:>8}")
+            time = results[v][name]
+            speedup = f"{base_time / time:.2f}x" if time > 0 else "n/a"
+            print(f"{v:<{width}}  {time:>12.6f}  {speedup:>8}")
 
 def check_versions(names):
     available = sorted(
@@ -188,6 +196,18 @@ def load_json(path):
     unknown = set(cfg) - JSON_KEYS
     if unknown:
         sys.exit(f"{path}: unknown keys {sorted(unknown)}; allowed: {sorted(JSON_KEYS)}")
+
+    # "size", "steps", "threads": a list of positive integers (a single integer is accepted too)
+    for key in SWEEP_KEYS:
+        if key in cfg:
+            v = cfg[key]
+            if not isinstance(v, list):
+                v = [v]
+            # bool is an int subclass in Python, so exclude it
+            if (not v or any(isinstance(x, bool) or not isinstance(x, int) or x < 1
+                             for x in v)):
+                sys.exit(f"{path}: '{key}' must be a non-empty list of integers >= 1")
+            cfg[key] = list(dict.fromkeys(v))   # drop duplicates, keep order
 
     # "versions": a list of version names (a single string is accepted too)
     if "versions" in cfg:
@@ -218,38 +238,37 @@ def load_json(path):
     return cfg
 
 def parse_args():
-    global N, T, worldfile, debug_level, versions, seed, num_threads
+    global sizes, steps, thread_counts, worldfile, debug_level, versions, seed
     global target, runs
     global compiler, compile_options
 
     parser = argparse.ArgumentParser(
-        description="Test different implementations of Conway's Game of Life"
-    )
-
-    parser = argparse.ArgumentParser(
-        description="Test differet implementations of Conway's Game of Life"
+        description="Test and compare different implementations of Conway's Game of Life"
     )
 
     # Optional arguments
     parser.add_argument(
         "-N", "--size",
-        type=int,
-        help="World size."
+        type=int, nargs="+",
+        metavar="N",
+        help="World size(s). Several values run every combination with the other swept options."
     )
-    
+
     parser.add_argument(
         "-T", "--steps",
-        type=int,
-        help="Simulated steps"
+        type=int, nargs="+",
+        metavar="T",
+        help="Simulated step count(s)."
     )
-    
+
     parser.add_argument(
         "-V", "--versions",
         nargs="+",
         metavar="VERSION",
-        help="Game implemetantion (serial, omp, mpi)."
+        help="Game implementations to compare (serial, omp, mpi). "
+             "The first one is the baseline for speedups."
     )
-    
+
     parser.add_argument(
         "-P", "--preset",
         type=str,
@@ -265,8 +284,9 @@ def parse_args():
 
     parser.add_argument(
         "-C", "--threads",
-        type=int,
-        help="Number of Threads (default is 1)"
+        type=int, nargs="+",
+        metavar="THREADS",
+        help="Number of threads, one or more values (default is 1)."
     )
 
     parser.add_argument(
@@ -285,19 +305,24 @@ def parse_args():
     parser.add_argument(
         "-n", "--runs",
         type=int,
-        help="Number of timed runs (default is 1)."
+        help="Number of timed runs per configuration (default is 1)."
     )
 
     parser.add_argument("-B", "--target",
         nargs="+",
         choices=TARGETS, metavar="METRIC",
-        help=f"Metrics to report, any of: {', '.join(TARGETS)} (default is all)."
+        help=f"Metrics to report, any of: {', '.join(TARGETS)} (default is best, average, median)."
     )
 
     args = parser.parse_args()
 
     if args.runs is not None and args.runs < 1:
         parser.error("--runs must be >= 1")
+
+    for opt in ("size", "steps", "threads"):
+        values = getattr(args, opt)
+        if values is not None and any(x < 1 for x in values):
+            parser.error(f"--{opt} values must be >= 1")
 
     cfg = load_json(args.json) if args.json else {}
 
@@ -306,15 +331,15 @@ def parse_args():
         return cli if cli is not None else cfg.get(key, current)
 
     # Override json args with cli args
-    N           = pick(args.size,    "size",    N)
-    T           = pick(args.steps,   "steps",   T)
-    worldfile   = pick(args.preset,  "preset",  worldfile)
-    versions    = pick(args.versions, "versions", versions)
-    debug_level = pick(args.debug,   "debug",   debug_level)
-    seed        = pick(args.seed,    "seed",    seed)
-    num_threads = pick(args.threads, "threads", num_threads)
-    runs        = pick(args.runs,    "runs",    runs)
-    target      = list(dict.fromkeys(pick(args.target, "target", target)))
+    sizes         = list(dict.fromkeys(pick(args.size,    "size",    sizes)))
+    steps         = list(dict.fromkeys(pick(args.steps,   "steps",   steps)))
+    thread_counts = list(dict.fromkeys(pick(args.threads, "threads", thread_counts)))
+    worldfile     = pick(args.preset,   "preset",   worldfile)
+    versions      = pick(args.versions, "versions", versions)
+    debug_level   = pick(args.debug,    "debug",    debug_level)
+    seed          = pick(args.seed,     "seed",     seed)
+    runs          = pick(args.runs,     "runs",     runs)
+    target        = list(dict.fromkeys(pick(args.target, "target", target)))
 
     # JSON-only options
     compiler        = cfg.get("compiler", compiler)
@@ -322,7 +347,7 @@ def parse_args():
 
     versions = list(dict.fromkeys(versions))
     check_versions(versions)
-    
+
     return args
 
 

@@ -1,0 +1,22 @@
+{
+  "size": [1000],
+  "steps": [100, 500],
+  "versions": ["serial", "newserial"],
+  "preset": "RANDOM",
+  "debug": 0,
+  "seed": 42,
+
+  "runs": 5,
+  "target": "average",
+
+  "compiler": "gcc",
+  "compile_options": [
+    "-Wall",
+    "-Wextra",
+    "-Wpedantic",
+    "-std=c23",
+    "-march=native",
+    "-O3",
+    "-fopenmp"
+  ]
+}

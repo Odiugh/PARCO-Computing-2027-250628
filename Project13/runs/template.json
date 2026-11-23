@@ -1,10 +1,10 @@
 {
-  "size": 500,
-  "steps": 5000,
+  "size": [10],
+  "steps": [100, 500],
+  "threads": [4],
   "versions": ["serial", "omp"],
   "preset": "RANDOM",
   "debug": 0,
-  "threads": 4,
   "seed": 42,
 
   "runs": 5,

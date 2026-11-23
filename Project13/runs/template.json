@@ -1,6 +1,6 @@
 {
   "size": 500,
-  "steps": 500,
+  "steps": 5000,
   "versions": ["serial", "omp"],
   "preset": "RANDOM",
   "debug": 0,
@@ -8,8 +8,8 @@
   "seed": 42,
 
   "runs": 5,
-  "target": ["best", "average", "median"],
-  
+  "target": ["best", "average", "median", "best90", "best95", "iqr", "q1q3", "variance"],
+
   "compiler": "gcc",
   "compile_options": [
     "-Wall",

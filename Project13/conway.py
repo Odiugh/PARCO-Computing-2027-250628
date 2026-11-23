@@ -13,7 +13,8 @@ import sys
 
 SOURCE_DIR = "source"
 EXECUTABLE = "a.out"
-TARGETS = ("best", "average", "median")
+TARGETS = ("best", "best95", "best90", "average", "median", "q1q3", "iqr", "variance")
+SPREAD_TARGETS = ("iqr", "variance")
 JSON_KEYS = {
     "size", "steps", "versions", "preset", "debug", "threads", "seed",
     "target", "runs",
@@ -113,10 +114,30 @@ def measure(name):
             os.remove(EXECUTABLE)
 
     return {
-        "best":    min(times),
-        "average": statistics.mean(times),
-        "median":  statistics.median(times),
+        "best":     min(times),
+        "best95":   percentile(times, 95),
+        "best90":   percentile(times, 90),
+        "average":  statistics.mean(times),
+        "median":   statistics.median(times),
+        "q1q3":     q1q3_average(times),
+        "iqr":      percentile(times, 75) - percentile(times, 25),
+        "variance": statistics.variance(times) if len(times) > 1 else 0.0,
     }
+
+def percentile(values, p):
+    # Linear interpolation between closest ranks (same as numpy's default)
+    s = sorted(values)
+    k = (len(s) - 1) * p / 100
+    lo = int(k)
+    hi = min(lo + 1, len(s) - 1)
+    return s[lo] + (s[hi] - s[lo]) * (k - lo)
+
+def q1q3_average(values):
+    # Mean of the runs that lie between Q1 and Q3 (interquartile mean)
+    q1, q3 = percentile(values, 25), percentile(values, 75)
+    inside = [x for x in values if q1 <= x <= q3]
+    # With very few runs (e.g. 2) no run falls inside; use the median then
+    return statistics.mean(inside) if inside else statistics.median(values)
 
 def print_summary(results):
     baseline = versions[0]
@@ -124,6 +145,14 @@ def print_summary(results):
 
     print(f"\n##### SUMMARY (N={N}, T={T}, threads={num_threads}, runs={runs}) #####")
     for name in target:
+        if name in SPREAD_TARGETS:
+            unit = "s^2" if name == "variance" else "s"
+            print(f"\n{name}")
+            print(f"{'version':<{width}}  {f'value ({unit})':>14}")
+            for v in versions:
+                print(f"{v:<{width}}  {results[v][name]:>14.9f}")
+            continue
+
         print(f"\n{name}  (speedup vs {baseline})")
         print(f"{'version':<{width}}  {'time (s)':>12}  {'speedup':>8}")
         base_time = results[baseline][name]

@@ -1,0 +1,46 @@
+#!/bin/bash
+# Job name
+#PBS -N name
+# Output files
+#PBS -o ./name.o
+#PBS -e ./name.e
+# Queue name
+#PBS -q shortCPUQ
+# Set the maximum wall time
+#PBS -l walltime=0:02:00
+# Number of nodes, cpus, mpi processors and amount of memory
+#PBS -l select=1:ncpus=4:mpiprocs=4:mem=1gb
+
+# Compiler (GCC 14.2.0) and MPI library (MPICH 4.3.0): one module loads both
+module load MPICH/4.3.0-GCC-14.2.0
+
+# Check the compiler and the MPI library in use
+mpicc --version | head -1
+which mpirun
+
+
+# $PBS_NODEFILE lists the nodes assigned to the job (one line per MPI slot)
+NODES=$(cat $PBS_NODEFILE)
+echo The running nodes are $NODES
+
+# Get the list of unique nodes assigned to the job
+NODES=$(sort -u $PBS_NODEFILE)
+echo The running nodes are $NODES
+
+# Loop through each node and get architecture information
+for NODE in $NODES; do
+    echo "Node: $NODE"
+    ssh $NODE "lscpu"
+done
+
+# Select the working directory (the one from which you ran qsub)
+cd $PBS_O_WORKDIR
+
+# the code should be previously compiled
+#mpicc code_mpi.c -o code.out
+#mpicxx code_mpi.cpp -o code.out
+
+# Run the code
+mpirun -np 4 ./code.out
+# If you set the number of mpi processors, here it is enough to type
+# mpirun ./code.out

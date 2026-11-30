@@ -1,0 +1,31 @@
+#!/bin/bash
+# Job name
+#PBS -N ex2_pingpong
+# Output files
+#PBS -o ./ex2_pingpong.o
+#PBS -e ./ex2_pingpong.e
+# Queue name
+#PBS -q shortCPUQ
+# Set the maximum wall time
+#PBS -l walltime=0:05:00
+# Number of nodes, cpus, mpi processors and amount of memory
+#PBS -l select=1:ncpus=2:mpiprocs=2:mem=1gb
+
+# Compiler (GCC 14.2.0) and MPI library (MPICH 4.3.0): one module loads both
+module load MPICH/4.3.0-GCC-14.2.0
+
+# Go to the directory from which the job was submitted (qsub)
+cd $PBS_O_WORKDIR
+
+# Unique list of the nodes assigned to the job
+echo "The running nodes are: $(sort -u $PBS_NODEFILE | tr '\n' ' ')"
+
+# The code must be compiled before submitting the job, e.g.
+#   mpicc -O2 -Wall -o pingpong pingpong.c
+
+# Exercise 2 - Ping-pong, both processes on the SAME node
+N=1000
+for S in 8 1024 65536 1048576; do
+    mpirun -np 2 ./pingpong $N $S
+    echo
+done

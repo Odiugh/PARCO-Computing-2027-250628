@@ -4,3 +4,38 @@ the world is stored into a continous buffer and addressed directly
 ASSUMPTIONS
 n >= 4
 T even
+
+
+
+/*
+ * Packed layout (row-major, bit j%64 of word j/64 is column j, LSB = leftmost):
+ *
+ *            guard word            data words (WORDS)         guard word
+ *   row -1:  0                     0 0 0 ... 0                0           <- guard row
+ *   row  0:  0                     w w w ... w                0
+ *   ...
+ *   row N-1: 0                     w w w ... w                0
+ *   row  N:  0                     0 0 0 ... 0                0           <- guard row
+ *
+ * Guards are never written, so they stay zero and act as the dead border.
+ * If N is not a multiple of 64, the unused high bits of the last data word
+ * are kept at zero (TAIL_MASK) so they behave as dead cells too.
+ * Works for any N >= 1.
+ */
+
+
+
+/*
+ * Bit-sliced neighbour count for 64 cells at once.
+ *
+ * Left/right neighbour planes come from shifting the word and pulling the
+ * edge bit from the adjacent word (guard words make this branch-free).
+ * Per source row the three horizontal cells are added with a full adder
+ * (the current row only has two, so a half adder), giving a "ones" and a
+ * "twos" plane per row. Then:
+ *
+ *      n = ones + 2 * (sum of the four twos-weight bits)
+ *
+ * A cell is alive next step iff n == 3, or n == 2 and it is alive now.
+ * That is: exactly one twos-weight bit is set, and (ones | alive).
+ */

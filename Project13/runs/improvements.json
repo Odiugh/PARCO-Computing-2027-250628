@@ -1,10 +1,11 @@
 {
   "size": [1000],
   "steps": [100, 500],
-  "versions": ["serial", "newserial"],
+  "versions": ["serial", "omp"],
   "preset": "RANDOM",
   "debug": 0,
   "seed": 42,
+  "threads": 8,
 
   "runs": 5,
   "target": "average",

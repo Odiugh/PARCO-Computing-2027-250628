@@ -1,5 +1,5 @@
 /*
- * Serial Implementation of Conway's Game of Life
+ * Bit-Packed Serial Implementation of Conway's Game of Life
  *
  * Guido Betti 2026
  */
@@ -11,33 +11,63 @@
 
 // ----- Definitions ----- //
 
-// Simulate n steps
-int simulate(CELL_TYPE** m0, CELL_TYPE** m1, size_t cycles);
+// Simulate n steps and leave the result in a
+int simulate(word_t* a, word_t* b, size_t cycles);
+
+// Global structs for timekeeping
+static struct timespec start, stop;
+// Timer functions for code cleanness
+static inline int start_timer();
+static inline double stop_timer();
 
 
 // ----- Main ----- //
 
 int main(){
-    // Matrix buffers
-    CELL_TYPE** m0 = alloc_world();
-    CELL_TYPE** m1 = alloc_world();
+    // World buffers
+    word_t* m0 = alloc_world();
+    word_t* m1 = alloc_world();
 
     if(!m0 || !m1) return 1;
 
     if(load_world(m0, PRESET)) return 2;
 
     //warmup
-    simulate(m0,m1, 100);
+    simulate(m0, m1, WARMUP);
+    load_world(m0, PRESET);
 
+#if DEBUG > 1
+    // Do one step at a time and print it
+    word_t* old = alloc_world();
+    if(!old) return 1;
+
+    for(size_t t = 0; t < T; ++t){
+        copy_world(old, m0);
+        simulate(m0, m1, 1);
+        print_world(m0, old, t, 1);
+    }
+
+    free_world(old);
+#else
     start_timer();
 
     simulate(m0, m1, T);
-	
+
     double dt = stop_timer();
-	printf("%.6f\n", dt);
+#endif
+
+    // Use the result to avoid O3 optimizing it away
+    volatile size_t sink = count_alive(m0);
+    (void)sink; // just to skip unused variable compiler warning
+
+#if DEBUG
+    printf("Alive cells: %zu\n", count_alive(m0));
+#endif
 
     free_world(m0);
     free_world(m1);
+
+    printf("%.6f\n", dt);
 
     return 0;
 }
@@ -45,48 +75,43 @@ int main(){
 
 // ----- Implementations ----- //
 
-int simulate(CELL_TYPE** m0, CELL_TYPE** m1, size_t cycles)
+int simulate(word_t* a, word_t* b, size_t cycles)
 {
-    if(!m0 || !m1) return 1;
+    if(!a || !b) return 1;
 
-    CELL_TYPE *d0 = m0[0], *d1 = m1[0]; 
-    typeof(d0) tmp;
+    word_t *src = a, *dst = b, *tmp;
 
-    // Assuming N>=4 borders are computed manually and the for loop is only used for inner data, skipping checks
     for(size_t t = 0; t < cycles; ++t){
+        // Reset pointers and skip guard row and col
+        word_t* current = src + WORDS_PER_ROW + 1;
+        word_t* next = dst + WORDS_PER_ROW + 1;
 
-        for(size_t j = 0; j < N; ++j){
-            d1[j] = is_alive_outer(d0, 0, j);
+        for(size_t i = 0; i < N; ++i){
+            compute_row(next, current - WORDS_PER_ROW, current, current + WORDS_PER_ROW);
+
+            current += WORDS_PER_ROW;
+            next += WORDS_PER_ROW;
         }
 
-        for(size_t i = 1; i < N-1; ++i){
-
-            d1[i*N] = is_alive_outer(d0, i, 0);
-
-            for(size_t j = 1; j < N-1; ++j){
-                d1[i*N + j] = is_alive_inner(d0, i, j);
-            }
-
-            d1[i*N + N - 1] = is_alive_outer(d0, i, N-1);
-        }
-
-        for(size_t j = 0; j < N; ++j){
-            d1[(N-1) * N + j] = is_alive_outer(d0, N-1, j);
-        }
-
-        // Swamp buffers to avoid rewriting
-        tmp = d0;
-        d0 = d1;
-        d1 = tmp;
-
-#if DEBUG > 1
-        print_world(m1, m0, t, 1);
-        //usleep(100000);
-        typeof(m0) mtmp = m0;
-        m0 = m1;
-        m1 = mtmp;
-#endif        
+        // Swap buffers to avoid rewriting
+        tmp = src;
+        src = dst;
+        dst = tmp;
     }
 
+    // After an odd number of steps the result is in b
+    if(src != a)
+        copy_world(a, b);
+
     return 0;
+}
+
+static inline int start_timer(){
+    return clock_gettime(CLOCK_MONOTONIC, &start);
+}
+
+static inline double stop_timer(){
+    clock_gettime(CLOCK_MONOTONIC, &stop);
+
+    return (stop.tv_sec - start.tv_sec) + (stop.tv_nsec - start.tv_nsec) / 1e9;
 }

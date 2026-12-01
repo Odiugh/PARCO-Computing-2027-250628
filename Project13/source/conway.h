@@ -4,8 +4,12 @@
  * Guido Betti 2026
  */
 
+#pragma once
+
 // ----- Libraries ----- //
 
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,10 +18,6 @@
 #include <sys/time.h>
 
 // ----- Definitions ----- //
-
-// Game logic constants 
-#define CELL_TYPE unsigned char
-#define BUFFER_SIZE ((size_t)(N) * (N) * sizeof(CELL_TYPE))
 
 // Game simulation constants
 #ifndef N
@@ -40,195 +40,120 @@
 #define RANDSEED 42
 #endif
 
-// Count neighbours for cell at row,col
-static inline size_t neighbours(CELL_TYPE* data, size_t row, size_t col);
-static inline size_t neighbours_outer(CELL_TYPE* world, size_t row, size_t col);
-static inline size_t neighbours_inner(CELL_TYPE* data, size_t row, size_t col);
+#ifndef WARMUP
+#define WARMUP 100
+#endif
 
-// Determine if cell at row,col is alive
-static inline _Bool is_alive_inner(CELL_TYPE* world, size_t row, size_t col);
-static inline _Bool is_alive_outer(CELL_TYPE* world, size_t row, size_t col);
+// Buffer constants
+typedef uint64_t word_t;
 
-// Allocate in memory a NxN matrix and initialize all values to 0
-CELL_TYPE** alloc_world();
+#define WORD_BITS    sizeof(word_t)*8 // 64, lowest index in least import position
+#define WORDS        ((N + WORD_BITS - 1) / WORD_BITS)   // data words per row
 
-// Free the NxN world buffer
-int free_world(CELL_TYPE** world);
+// Padding to skip branches for border-logic
+#define WORDS_PER_ROW  (WORDS + 2) // padding words (left-right)
+#define ROWS_TOTAL   (N + 2) // padding lines (top-bottom)
+
+// Tail masking for N%WORD_BITS != 0
+#define TAIL_BITS    (N % WORD_BITS)
+#define TAIL_MASK    (TAIL_BITS ? (((word_t)1 << TAIL_BITS) - 1) : ~(word_t)0) // 0
+
+// aligned_alloc requires a multiple of the data size, +(WORD_BITS-1)) & ~(size_t)(WORD_BITS-1) pads to WORD_BITS multiple
+#define BUFFER_SIZE  (((size_t)ROWS_TOTAL * WORDS_PER_ROW * sizeof(word_t) + (WORD_BITS-1)) & ~(size_t)(WORD_BITS-1))
+
+// Pointer to the first data word of row
+static inline word_t* row_ptr(word_t* world, size_t row);
+
+// Read / write a single cell (only for debugging or slow functions)
+static inline _Bool get_cell(const word_t* world, size_t row, size_t col);
+static inline void set_cell(word_t* world, size_t row, size_t col, _Bool alive);
+
+// Allocate in memory a zeroed, 64-byte aligned packed world
+static inline word_t* alloc_world();
+
+// Free a packed world
+static inline int free_world(word_t* world);
+
+// Copy a packed world (guards included)
+static inline void copy_world(word_t* dst, const word_t* src);
+
+// Number of alive cells
+static inline size_t count_alive(const word_t* world);
+
+// Load world from txt file, or "RANDOM" (slow)
+static inline int load_world(word_t* world, const char* filename);
 
 // Print the world for debug mode
-int print_world(CELL_TYPE** world, CELL_TYPE** old_world, size_t iteration, _Bool color);
+static inline int print_world(const word_t* world, const word_t* old_world, size_t iteration, _Bool color);
 
-// Simulate n steps
-int simulate(CELL_TYPE** m0, CELL_TYPE** m1, size_t cycles);
+// Compute one output row (WORDS data words) from the three source rows
+static inline void compute_row(word_t* restrict dst, const word_t* restrict above,
+                            const word_t* restrict cur, const word_t* restrict below);
 
-// Load world from txt file
-int load_world(CELL_TYPE** m, char* filename);
-
-// Global structs for timekeeping
-static struct timespec start, end;
-// Timer functions for code cleanness
-static inline int start_timer();
-static inline double stop_timer();
 
 // ----- Implementations ----- //
 
-static inline size_t neighbours(CELL_TYPE* data, size_t row, size_t col)
-{
-    size_t index = row*N + col;
-
-    // Unraveld loop, skips the use of i,j and the checks on them
-    if(row == 0){
-        if(col == 0){ // top left
-            return /* the cell itself */ data[index + 1] +
-                data[index + N] + data[index + N + 1];
-        } else if(col == N-1){ // top right
-            return data[index - 1] + /* the cell itself */
-                data[index + N - 1] + data[index + N];
-        } else { // top edge
-            return data[index - 1] + /* the cell itself */ data[index + 1] +
-                data[index + N - 1] + data[index + N] + data[index + N + 1];
-        }
-    } else if(row == N-1){
-        if(col == 0){ // bottom left
-            return data[index - N] + data[index - N + 1] +
-                /* the cell itself */ data[index + 1];
-        } else if(col == N-1){ // bottom right
-            return data[index - N - 1] + data[index - N] +
-                data[index - 1]; /* the cell itself */
-        } else { // bottom edge
-            return data[index - N - 1] + data[index - N] + data[index - N + 1] +
-                data[index - 1] + /* the cell itself */ data[index + 1];
-        }
-    } else {
-        if(col == 0){ // left edge
-            return data[index - N] + data[index - N + 1] +
-                /* the cell itself */ data[index + 1] +
-                data[index + N] + data[index + N + 1];
-        } else if(col == N-1){ // right edge
-            return data[index - N - 1] + data[index - N] +
-                data[index - 1] + /* the cell itself */
-                data[index + N - 1] + data[index + N];
-        } else { // interior
-            return data[index - N - 1] + data[index - N] + data[index - N + 1] +
-                data[index - 1] + /* the cell itself */ data[index + 1] +
-                data[index + N - 1] + data[index + N] + data[index + N + 1];
-        }
-    }
+static inline word_t* row_ptr(word_t* world, size_t row){
+    return world + (row + 1) * ROWS_TOTAL + 1;
 }
 
-static inline size_t neighbours_inner(CELL_TYPE* data, size_t row, size_t col)
-{
-    size_t index = row*N + col;
-
-    return data[index - N - 1] + data[index - N] + data[index - N + 1] +
-        data[index - 1] + /* the cell itself */  data[index + 1] +
-        data[index + N - 1] + data[index + N] + data[index + N + 1];
+static inline _Bool get_cell(const word_t* world, size_t row, size_t col){
+    return (row_ptr((word_t*)world, row)[col / WORD_BITS] >> (col % WORD_BITS)) & 1;
 }
 
-static inline size_t neighbours_outer(CELL_TYPE* data, size_t row, size_t col)
-{
-    size_t index = row*N + col;
-    
-    // Unraveld loop, skips the use of i,j and the checks on them
-    // Only called for row == 0 || col == 0
-    if(row == 0){
-        if(col == 0){ // top left edge
-            return /* the cell itself*/ data[index + 1] +
-                data[index + N] + data[index + N + 1];
-        } else if (col == N-1){ // top right
-            return data[index - 1] + /* the cell itself */
-                data[index + N - 1] + data[index + N];
-        } else {
-            return data[index - 1] + /* the cell itself */ data[index + 1] +
-                data[index + N - 1] + data[index + N] + data[index + N + 1];
-        }
-    } else if (row == N-1){
-        if(col == 0){ // bottom left
-            return data[index - N] + data[index - N + 1] +
-                /* the cell itself */ data[index + 1];
-        } else if (col == N-1){ // bottom right
-            return data[index - N - 1] + data[index - N] +
-                data[index - 1]; /* the cell itself */
-        } else {
-            return data[index - N - 1] + data[index - N] + data[index - N + 1] +
-                data[index - 1] + /* the cell itself */ data[index + 1];
-        }
-    } else if (col == 0){ // corners are skipped because they are handled by row == 0,N
-        return data[index - N] + data[index - N + 1] +
-            /* the cell itself */ data[index + 1] +
-            data[index + N] + data[index + N + 1];
-    } else { // col == N-1 -> outer is used only in this 4 cases
-        return data[index - N - 1] + data[index - N] +
-            data[index - 1] + /* the cell itself */
-            data[index + N - 1] + data[index + N];
-    }
+static inline void set_cell(word_t* world, size_t row, size_t col, _Bool alive){
+    word_t* w = &row_ptr(world, row)[col / WORD_BITS];
+    word_t bit = (word_t)1 << (col % WORD_BITS);
+
+    *w = alive ? (*w | bit) : (*w & ~bit);
 }
 
-static inline _Bool is_alive(CELL_TYPE* data, size_t row, size_t col)
-{
-    size_t n = neighbours(data, row, col);
-
-    return n == 3 || (n == 2 && data[row*N + col]);
-}
-
-static inline _Bool is_alive_inner(CELL_TYPE* data, size_t row, size_t col)
-{
-    size_t n = neighbours_inner(data, row, col);
-
-    return n == 3 || (n == 2 && data[row*N + col]);
-}
-
-static inline _Bool is_alive_outer(CELL_TYPE* data, size_t row, size_t col)
-{
-    size_t n = neighbours_outer(data, row, col);
-
-    return n == 3 || (n == 2 && data[row*N + col]);
-}
-
-CELL_TYPE** alloc_world()
-{
-    // Allocate row index array
-    CELL_TYPE** world = malloc(N * sizeof(CELL_TYPE*));
+static inline word_t* alloc_world(){
+    word_t* world = aligned_alloc(64, BUFFER_SIZE);
     if (!world) return NULL;
 
-    // Allocate continuos data for the buffer
-    CELL_TYPE* data = malloc(BUFFER_SIZE);
-    if (!data) {
-        free(world);
-        return NULL;
-    }
-
-    // Set values of the index array
-    for (size_t i = 0; i < N; ++i) {
-        world[i] = data + (i * N);
-    }
-
-    // Set initial value of the buffer
-    memset(data, 0, BUFFER_SIZE);
+    // Guards and data start dead
+    memset(world, 0, BUFFER_SIZE);
 
     return world;
 }
 
-int free_world(CELL_TYPE** world)
-{
+static inline int free_world(word_t* world){
     if(!world) return 1;
-    if(!world[0]) return 2;
-    
-    free(world[0]); // free buffer
-    free(world); // free index array
-    
+
+    free(world);
+
     return 0;
 }
 
-int load_world(CELL_TYPE **m, char *filename)
-{
-    if(!m || !filename) return 1;
+static inline void copy_world(word_t* dst, const word_t* src){
+    memcpy(dst, src, BUFFER_SIZE);
+}
+
+static inline size_t count_alive(const word_t* world){
+    size_t alive = 0;
+
+    for(size_t i = 0; i < N; ++i){
+        const word_t* row = row_ptr((word_t*)world, i);
+        for(size_t w = 0; w < WORDS; ++w)
+            alive += (size_t)__builtin_popcountll(row[w]);
+    }
+
+    return alive;
+}
+
+static inline int load_world(word_t* world, const char* filename){
+    if(!world || !filename) return 1;
+
+    // Start from an all-dead world (guards are already zero and stay untouched)
+    for(size_t i = 0; i < N; ++i)
+        memset(row_ptr(world, i), 0, WORDS * sizeof(word_t));
 
     if(!strcmp(filename, "RANDOM")){
         srand(RANDSEED);
         for (size_t i = 0; i < N; ++i) {
             for (size_t j = 0; j < N; ++j) {
-                m[i][j] = rand()%2;
+                set_cell(world, i, j, rand()%2);
             }
         }
         return 0;
@@ -243,7 +168,7 @@ int load_world(CELL_TYPE **m, char *filename)
     while ((ch = fgetc(f)) != EOF) {
         if (ch == '0' || ch == '1') {
             if (row < N && col < N)          // skip cells that don't fit
-                m[row][col] = (CELL_TYPE)(ch - '0');
+                set_cell(world, row, col, ch == '1');
             ++col;
         } else if (ch == '\n') {
             if (col > 0) {                   // empty lines are not rows
@@ -258,21 +183,55 @@ int load_world(CELL_TYPE **m, char *filename)
     return 0;
 }
 
-static inline int start_timer()
-{
-    return clock_gettime(CLOCK_MONOTONIC, &start);
+static inline void compute_row(word_t* restrict dst, const word_t* restrict above, const word_t* restrict cur, const word_t* restrict below){
+    for(size_t w = 0; w < WORDS; ++w){
+        // Above row left, middle, right
+        word_t above_middle = above[w];
+        word_t above_left   = (above_middle << 1) | (above[w - 1] >> (WORD_BITS - 1));
+        word_t above_right  = (above_middle >> 1) | (above[w + 1] << (WORD_BITS - 1));
+        // Above row full adder, bit0 is 1, bit1 is 2
+        word_t above_tmp    = above_left ^ above_middle;
+        word_t above_bit0   = above_tmp ^ above_right; // sum bit0
+        word_t above_bit1   = (above_left & above_middle) | (above_right & above_tmp); // sum bit1
+
+        // Current row left, middle (the cell itself), right
+        word_t cur_middle   = cur[w];
+        word_t cur_left     = (cur_middle << 1) | (cur[w - 1] >> (WORD_BITS - 1));
+        word_t cur_right    = (cur_middle >> 1) | (cur[w + 1] << (WORD_BITS - 1));
+        // Current row half adder (without the cell itself)
+        word_t cur_bit0     = cur_left ^ cur_right; // reminder
+        word_t cur_bit1     = cur_left & cur_right; // sum
+
+        // Below row left, middle, right
+        word_t below_middle  = below[w];
+        word_t below_left    = (below_middle << 1) | (below[w - 1] >> (WORD_BITS - 1));
+        word_t below_right   = (below_middle >> 1) | (below[w + 1] << (WORD_BITS - 1));
+        // Below row full adder
+        word_t below_tmp     = below_left ^ below_middle;
+        word_t below_bit0    = below_tmp ^ below_right; // sum bit0
+        word_t below_bit1    = (below_left & below_middle) | (below_right & below_tmp); // sum bit1
+
+        // Bit0 full adder
+        word_t tmp   = above_bit0 ^ cur_bit0;
+        word_t bit0 = tmp ^ below_bit0;
+        word_t bit1  = (above_bit0 & cur_bit0) | (below_bit0 & tmp);
+
+        // Check that only one value 2 bit (bit1s) is true
+        word_t ac  = above_bit1 ^ cur_bit1;
+        word_t bb  = below_bit1 ^ bit1;
+        word_t ac_sum = above_bit1 & cur_bit1;
+        word_t bb_sum = below_bit1 & bit1;
+        word_t one_bit1 = (ac ^ bb) & ~(ac_sum | bb_sum);
+
+        // Alive if neighbours 3 (one_bit1 + bit0) or neighbours 2 (one_bit1) and alive (cur_middle)
+        dst[w] = one_bit1 & (bit0 | cur_middle);
+    }
+
+    // Keep the unused tail bits dead (no-op when N % WORD_BITS == 0)
+    dst[WORDS - 1] &= TAIL_MASK;
 }
 
-static inline double stop_timer()
-{
-    clock_gettime(CLOCK_MONOTONIC, &end);
-
-    return (end.tv_sec - start.tv_sec) + (end.tv_nsec - start.tv_nsec) / 1e9;
-}
-
-
-int print_world(CELL_TYPE **world, CELL_TYPE **old_world, size_t iteration, _Bool color)
-{
+static inline int print_world(const word_t* world, const word_t* old_world, size_t iteration, _Bool color){
     if(!world || !old_world) return 1;
 
     // Clear screen;
@@ -286,17 +245,18 @@ int print_world(CELL_TYPE **world, CELL_TYPE **old_world, size_t iteration, _Boo
 
     for(size_t i = 0; i < N; ++i){
         for(size_t j = 0; j < N; ++j){
+            _Bool now = get_cell(world, i, j), before = get_cell(old_world, i, j);
             char* color_code;
             if(color){
-                color_code = ( 
-                    world[i][j] && old_world[i][j] ? "\033[43m" : ( // alive, no changes
-                    !world[i][j] && !old_world[i][j] ? "\033[0m": ( // dead, no changes
-                    world[i][j] ? "\033[42m" : "\033[41m")) // alive, just born : dead, was alive
+                color_code = (
+                    now && before ? "\033[43m" : ( // alive, no changes
+                    !now && !before ? "\033[0m": ( // dead, no changes
+                    now ? "\033[42m" : "\033[41m")) // alive, just born : dead, was alive
                 );
             } else {
-                color_code = world[i][j] ? "\033[47m" : "\033[0m";
+                color_code = now ? "\033[47m" : "\033[0m";
             }
-            
+
             printf("%s[]", color_code);
         }
         printf("\033[0m\n");

@@ -14,11 +14,11 @@ import sys
 
 SOURCE_DIR = "source"
 EXECUTABLE = "a.out"
-TARGETS = ("best", "best95", "best90", "average", "median", "q1q3", "iqr", "variance")
+TARGETS = ("best", "best95", "best90", "average", "median", "q1q3", "iqr", "variance", "warmup")
 SPREAD_TARGETS = ("iqr", "variance")
 SWEEP_KEYS = ("size", "steps", "threads")   # accept one value or a list
 JSON_KEYS = {
-    "size", "steps", "versions", "preset", "debug", "threads", "seed",
+    "size", "steps", "versions", "preset", "debug", "threads", "seed", "warmup",
     "target", "runs",
     "compiler", "compile_options",   # JSON only, no CLI flag
 }
@@ -42,6 +42,7 @@ versions = ["serial"]
 debug_level = 0;
 worldfile = "RANDOM"
 seed = 42
+warmup = 100
 
 # Swept values: every combination of (size, steps, threads) is run
 sizes = [100]
@@ -87,6 +88,7 @@ def compile_version(name, n, t, threads):
         f"-DPRESET=\"{worldfile}\"",
         f"-DDEBUG={debug_level}",
         f"-DRANDSEED={seed}",
+        f"-DWARMUP={warmup}",
         f"-DNUM_THREADS={threads}",
         source_path(name),
         "-o", EXECUTABLE,
@@ -238,7 +240,7 @@ def load_json(path):
     return cfg
 
 def parse_args():
-    global sizes, steps, thread_counts, worldfile, debug_level, versions, seed
+    global sizes, steps, thread_counts, worldfile, debug_level, versions, seed, warmup
     global target, runs
     global compiler, compile_options
 
@@ -262,7 +264,7 @@ def parse_args():
     )
 
     parser.add_argument(
-        "-V", "--versions",
+        "-v", "--versions",
         nargs="+",
         metavar="VERSION",
         help="Game implementations to compare (serial, omp, mpi). "
@@ -270,33 +272,39 @@ def parse_args():
     )
 
     parser.add_argument(
-        "-P", "--preset",
+        "-p", "--preset",
         type=str,
         metavar="FILE",
         help="Preset file (RANDOM if not specified)."
     )
 
     parser.add_argument(
-        "-D", "--debug",
+        "-d", "--debug",
         type=int,
         help="Debug level (0 if not specified, 2+ prints the game)."
     )
 
     parser.add_argument(
-        "-C", "--threads",
+        "-c", "--threads",
         type=int, nargs="+",
         metavar="THREADS",
         help="Number of threads, one or more values (default is 1)."
     )
 
     parser.add_argument(
-        "-R", "--seed",
+        "-s", "--seed",
         type=int,
         help="Random seed"
     )
 
     parser.add_argument(
-        "-J", "--json",
+        "-w", "--warmup",
+        type=int,
+        help="Warmup steps"
+    )
+
+    parser.add_argument(
+        "-j", "--json",
         type=str,
         metavar="FILE",
         help="Load arguments from a JSON file (command line options override it)."
@@ -308,7 +316,7 @@ def parse_args():
         help="Number of timed runs per configuration (default is 1)."
     )
 
-    parser.add_argument("-B", "--target",
+    parser.add_argument("-m", "--target",
         nargs="+",
         choices=TARGETS, metavar="METRIC",
         help=f"Metrics to report, any of: {', '.join(TARGETS)} (default is best, average, median)."
@@ -338,6 +346,7 @@ def parse_args():
     versions      = pick(args.versions, "versions", versions)
     debug_level   = pick(args.debug,    "debug",    debug_level)
     seed          = pick(args.seed,     "seed",     seed)
+    warmup        = pick(args.warmup,   "warmup",   warmup)
     runs          = pick(args.runs,     "runs",     runs)
     target        = list(dict.fromkeys(pick(args.target, "target", target)))
 

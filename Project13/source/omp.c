@@ -46,11 +46,13 @@ int main(){
     word_t* old = alloc_world();
     if(!old) return 1;
 
+    start_timer();
     for(size_t t = 0; t < T; ++t){
         copy_world(old, m0);
         simulate(m0, m1, 1);
         print_world(m0, old, t, 1);
     }
+    double dt = stop_timer();
 
     free_world(old);
 #else

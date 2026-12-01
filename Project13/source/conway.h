@@ -47,7 +47,7 @@
 // Buffer constants
 typedef uint64_t word_t;
 
-#define WORD_BITS    sizeof(word_t)*8 // 64, lowest index in least import position
+#define WORD_BITS    (sizeof(word_t)*8) // 64, lowest index in least import position
 #define WORDS        ((N + WORD_BITS - 1) / WORD_BITS)   // data words per row
 
 // Padding to skip branches for border-logic
@@ -94,7 +94,7 @@ static inline void compute_row(word_t* restrict dst, const word_t* restrict abov
 // ----- Implementations ----- //
 
 static inline word_t* row_ptr(word_t* world, size_t row){
-    return world + (row + 1) * ROWS_TOTAL + 1;
+    return world + (row + 1) * WORDS_PER_ROW + 1;
 }
 
 static inline _Bool get_cell(const word_t* world, size_t row, size_t col){
@@ -184,7 +184,7 @@ static inline int load_world(word_t* world, const char* filename){
 }
 
 static inline void compute_row(word_t* restrict dst, const word_t* restrict above, const word_t* restrict cur, const word_t* restrict below){
-    for(size_t w = 0; w < WORDS; ++w){
+    for(ptrdiff_t w = 0; w < (ptrdiff_t)WORDS; ++w){
         // Above row left, middle, right
         word_t above_middle = above[w];
         word_t above_left   = (above_middle << 1) | (above[w - 1] >> (WORD_BITS - 1));
@@ -199,8 +199,8 @@ static inline void compute_row(word_t* restrict dst, const word_t* restrict abov
         word_t cur_left     = (cur_middle << 1) | (cur[w - 1] >> (WORD_BITS - 1));
         word_t cur_right    = (cur_middle >> 1) | (cur[w + 1] << (WORD_BITS - 1));
         // Current row half adder (without the cell itself)
-        word_t cur_bit0     = cur_left ^ cur_right; // reminder
-        word_t cur_bit1     = cur_left & cur_right; // sum
+        word_t cur_bit0     = cur_left ^ cur_right; // sum bit0
+        word_t cur_bit1     = cur_left & cur_right; // sum bit1
 
         // Below row left, middle, right
         word_t below_middle  = below[w];
@@ -234,7 +234,7 @@ static inline void compute_row(word_t* restrict dst, const word_t* restrict abov
 static inline int print_world(const word_t* world, const word_t* old_world, size_t iteration, _Bool color){
     if(!world || !old_world) return 1;
 
-    // Clear screen;
+    // Clear screen
     //system("clear");
 
     // Iteration number logging

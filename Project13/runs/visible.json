@@ -1,0 +1,23 @@
+{
+  "size": [40],
+  "steps": [5],
+  "versions": ["serial"],
+  "preset": "RANDOM",
+  "debug": 2,
+  "seed": 42,
+  "threads": 8,
+
+  "runs": 1,
+  "target": "average",
+
+  "compiler": "gcc",
+  "compile_options": [
+    "-Wall",
+    "-Wextra",
+    "-Wpedantic",
+    "-std=c23",
+    "-march=native",
+    "-O3",
+    "-fopenmp"
+  ]
+}
